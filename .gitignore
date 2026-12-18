@@ -23,3 +23,7 @@ build/
 app/build/
 local.properties
 firestore-debug.log
+
+# Firebase emulator / test tooling
+node_modules/
+*-debug.log
