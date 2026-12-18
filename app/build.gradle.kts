@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -26,7 +28,7 @@ android {
     //   YARKHOON_UPLOAD_KEY_ALIAS, YARKHOON_UPLOAD_KEY_PASSWORD
     // Without it, release falls back to debug.keystore (when present) as before, and Gradle
     // prints a warning, because Google Play rejects bundles signed with a debug key.
-    val signingProps = java.util.Properties().apply {
+    val signingProps = Properties().apply {
         listOf("keystore.properties", ".env").map { rootProject.file(it) }
             .filter { it.isFile }
             .forEach { f -> f.inputStream().use { load(it) } }
