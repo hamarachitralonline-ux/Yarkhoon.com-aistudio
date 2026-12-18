@@ -16,7 +16,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # The runner image already has the Android SDK; add the platform and build tools AGP 9.1 needs.
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
       # AGP 9.1 needs Gradle 9.3.1 or newer; the repo has no Gradle wrapper.
       - uses: gradle/actions/setup-gradle@v4
         with:
