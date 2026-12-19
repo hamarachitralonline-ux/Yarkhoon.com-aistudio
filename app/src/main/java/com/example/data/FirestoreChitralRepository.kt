@@ -85,7 +85,7 @@ class FirestoreChitralRepository(
 
     private fun parseRoadReport(doc: DocumentSnapshot): RoadReport? {
         val d = doc.data ?: return null
-        @Suppress("UNCHECKED_CAST")
+        val confirmed = (d["confirmedBy"] as? List<*>)?.filterIsInstance<String>().orEmpty()
         return RoadReport(
             id = doc.id,
             route = ChitralRoute.fromName(d["route"] as? String),
@@ -96,7 +96,7 @@ class FirestoreChitralRepository(
             reporterId = (d["reporterId"] as? String).orEmpty(),
             reporterName = (d["reporterName"] as? String).orEmpty(),
             isOfficial = d["isOfficial"] as? Boolean ?: false,
-            confirmedBy = (d["confirmedBy"] as? List<String>).orEmpty(),
+            confirmedBy = confirmed,
             confirmCount = (d["confirmCount"] as? Number)?.toInt() ?: 0,
             createdAt = (d["createdAt"] as? Number)?.toLong() ?: 0L
         )
