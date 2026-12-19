@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -48,8 +51,19 @@ fun CreatePostDialog(
     initialPostType: PostType = PostType.TEXT,
     initialFeeling: String? = null,
     initialMediaUri: String? = null,
-    onPublish: (text: String, type: PostType, mediaUrl: String?, tags: List<String>) -> Unit
+    onPublish: (text: String, type: PostType, mediaUrl: String?, tags: List<String>) -> Unit,
+    // Used when set: also carries the voice note length and the post's language (Khowar, Urdu, English)
+    onPublishExtended: ((text: String, type: PostType, mediaUrl: String?, tags: List<String>, voiceSeconds: Int, language: String?) -> Unit)? = null
 ) {
+    var voiceSeconds by remember { mutableStateOf(0) }
+    var postLanguage by remember { mutableStateOf<String?>(null) }
+    val publish: (String, PostType, String?, List<String>) -> Unit = { text, type, media, tags ->
+        if (onPublishExtended != null) {
+            onPublishExtended(text, type, media, tags, if (type == PostType.VOICE) voiceSeconds else 0, postLanguage)
+        } else {
+            onPublish(text, type, media, tags)
+        }
+    }
     var contentText by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf(initialPostType) }
     var selectedFeeling by remember { mutableStateOf(initialFeeling) }
@@ -101,6 +115,8 @@ fun CreatePostDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 720.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 // Header
@@ -169,7 +185,7 @@ fun CreatePostDialog(
                                         } else {
                                             contentText
                                         }
-                                        onPublish(finalText, PostType.TEXT, null, tags)
+                                        publish(finalText, PostType.TEXT, null, tags)
                                     },
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -240,11 +256,14 @@ fun CreatePostDialog(
 
                 // Post Type Selector
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
                         PostType.TEXT to "Thought",
+                        PostType.VOICE to "🎤 Voice",
                         PostType.PHOTO to "Photo",
                         PostType.VIDEO to "Video",
                         PostType.REEL to "Reel",
@@ -252,7 +271,14 @@ fun CreatePostDialog(
                     ).forEach { (type, label) ->
                         FilterChip(
                             selected = selectedType == type,
-                            onClick = { selectedType = type },
+                            onClick = {
+                                if ((selectedType == PostType.VOICE) != (type == PostType.VOICE)) {
+                                    // A voice note and a photo/video can't share one post
+                                    selectedMediaUrl = null
+                                    voiceSeconds = 0
+                                }
+                                selectedType = type
+                            },
                             label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             shape = RoundedCornerShape(20.dp),
                             colors = FilterChipDefaults.filterChipColors(
@@ -368,8 +394,44 @@ fun CreatePostDialog(
                     }
                 }
 
+                // Voice post recorder
+                if (selectedType == PostType.VOICE) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    VoiceRecorderPanel(
+                        recordedUri = selectedMediaUrl,
+                        recordedSeconds = voiceSeconds,
+                        onRecorded = { uri, seconds ->
+                            selectedMediaUrl = uri
+                            voiceSeconds = seconds
+                        }
+                    )
+                }
+
+                // Language of the post, so people can find Khowar posts
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Language · زبان",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("khw" to "Khowar", "ur" to "اردو", "en" to "English").forEach { (code, label) ->
+                        FilterChip(
+                            selected = postLanguage == code,
+                            onClick = { postLanguage = if (postLanguage == code) null else code },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.testTag("post_language_$code")
+                        )
+                    }
+                }
+
                 // Media selection: Direct Gallery Upload button + samples
-                if (selectedType != PostType.TEXT) {
+                if (selectedType != PostType.TEXT && selectedType != PostType.VOICE) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -559,7 +621,7 @@ fun CreatePostDialog(
                         } else {
                             contentText
                         }
-                        onPublish(finalText, selectedType, media, tags)
+                        publish(finalText, selectedType, media, tags)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -569,7 +631,10 @@ fun CreatePostDialog(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FbBlue
                     ),
-                    enabled = !isPublishing && (contentText.isNotBlank() || selectedFeeling != null || (selectedType != PostType.TEXT && selectedMediaUrl != null))
+                    enabled = !isPublishing && (
+                        if (selectedType == PostType.VOICE) selectedMediaUrl != null
+                        else (contentText.isNotBlank() || selectedFeeling != null || (selectedType != PostType.TEXT && selectedMediaUrl != null))
+                    )
                 ) {
                     if (isPublishing) {
                         CircularProgressIndicator(

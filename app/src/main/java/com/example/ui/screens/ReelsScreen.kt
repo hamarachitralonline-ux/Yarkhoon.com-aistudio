@@ -165,7 +165,8 @@ private fun ReelVideoItem(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var isUserPlaying by remember { mutableStateOf(true) }
+    // Lite mode: reels wait for a tap instead of playing by themselves
+    var isUserPlaying by remember { mutableStateOf(!com.example.data.LiteMode.isEnabled) }
     var isBuffering by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var showPauseOverlay by remember { mutableStateOf(false) }

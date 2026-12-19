@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Bloodtype
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
@@ -307,6 +309,8 @@ private fun getNotificationIcon(type: String): Pair<ImageVector, Color> {
         "follow_request" -> Pair(Icons.Default.PersonAdd, Color(0xFFFF9800))
         "follow_accepted" -> Pair(Icons.Default.CheckCircle, Color(0xFF4CAF50))
         "repost" -> Pair(Icons.Default.Repeat, Color(0xFF2196F3))
+        "help_call" -> Pair(Icons.Default.Campaign, Color(0xFFC62828))
+        "blood_request" -> Pair(Icons.Default.Bloodtype, Color(0xFFC62828))
         else -> Pair(Icons.Default.Notifications, FbBlue)
     }
 }

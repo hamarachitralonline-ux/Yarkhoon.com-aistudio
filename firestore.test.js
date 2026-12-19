@@ -2707,3 +2707,143 @@ test("Bootstrap Req 10: Expired sessions and suspended accounts remain blocked f
 
 
 
+
+// ==========================================
+// Chitral Hub rules
+// ==========================================
+
+function roadReport(overrides = {}) {
+  return {
+    id: "r1",
+    route: "LOWARI_TUNNEL",
+    status: "CLOSED",
+    cause: "SNOW",
+    note: "Heavy snow near the north portal",
+    place: "Lowari north",
+    reporterId: ALICE_UID,
+    reporterName: "Alice",
+    isOfficial: false,
+    confirmedBy: [],
+    confirmCount: 0,
+    createdAt: Date.now(),
+    ...overrides,
+  };
+}
+
+test("Chitral Hub: member can report a road, but not as official and not for someone else", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.collection("roadReports").doc("r1").set(roadReport()));
+  await assertFails(aliceDb.collection("roadReports").doc("r2").set(roadReport({ isOfficial: true })));
+  await assertFails(aliceDb.collection("roadReports").doc("r3").set(roadReport({ reporterId: BOB_UID })));
+  await assertFails(aliceDb.collection("roadReports").doc("r4").set(roadReport({ confirmCount: 50 })));
+  const suspendedDb = testEnv.authenticatedContext(SUSPENDED_UID).firestore();
+  await assertFails(suspendedDb.collection("roadReports").doc("r5").set(roadReport({ reporterId: SUSPENDED_UID })));
+});
+
+test("Chitral Hub: admin with an active session can post an official road warning", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  await assertSucceeds(
+    adminDb.collection("roadReports").doc("official1").set(roadReport({ reporterId: ADMIN_UID, isOfficial: true }))
+  );
+});
+
+test("Chitral Hub: others can confirm a road report once, by exactly one", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("roadReports").doc("r1").set(roadReport());
+  });
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertSucceeds(bobDb.collection("roadReports").doc("r1").update({ confirmedBy: [BOB_UID], confirmCount: 1 }));
+  // Second confirmation by the same person is refused
+  await assertFails(bobDb.collection("roadReports").doc("r1").update({ confirmedBy: [BOB_UID, BOB_UID], confirmCount: 2 }));
+  // Can't inflate the count or change the status
+  await assertFails(bobDb.collection("roadReports").doc("r1").update({ confirmCount: 10 }));
+  await assertFails(bobDb.collection("roadReports").doc("r1").update({ status: "OPEN" }));
+  // Reporter can't confirm their own report
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(aliceDb.collection("roadReports").doc("r1").update({ confirmedBy: [BOB_UID, ALICE_UID], confirmCount: 2 }));
+  // Only the reporter can delete
+  await assertFails(bobDb.collection("roadReports").doc("r1").delete());
+  await assertSucceeds(aliceDb.collection("roadReports").doc("r1").delete());
+});
+
+test("Chitral Hub: urgent help call can be created and only marked solved by its requester", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const call = {
+    id: "h1", type: "PATIENT_TRANSPORT", area: "Booni", place: "Booni hospital",
+    details: "Patient needs a jeep to Chitral", contactPhone: "03000000000", bloodGroup: "",
+    requesterId: ALICE_UID, requesterName: "Alice", status: "active", notifiedCount: 3, createdAt: Date.now(),
+  };
+  await assertSucceeds(aliceDb.collection("helpCalls").doc("h1").set(call));
+  await assertFails(aliceDb.collection("helpCalls").doc("h2").set({ ...call, requesterId: BOB_UID }));
+  await assertFails(aliceDb.collection("helpCalls").doc("h3").set({ ...call, notifiedCount: 5000 }));
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertSucceeds(bobDb.collection("helpCalls").doc("h1").get());
+  await assertFails(bobDb.collection("helpCalls").doc("h1").update({ status: "resolved" }));
+  await assertFails(aliceDb.collection("helpCalls").doc("h1").update({ details: "changed" }));
+  await assertSucceeds(aliceDb.collection("helpCalls").doc("h1").update({ status: "resolved" }));
+});
+
+test("Chitral Hub: urgent alerts can be sent to people in a batch of in-app notifications", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const batch = aliceDb.batch();
+  for (let i = 0; i < 9; i++) {
+    const recipient = `member_${i}`;
+    batch.set(aliceDb.collection("users").doc(recipient).collection("notifications").doc(`help_h1_${recipient}`), {
+      id: `help_h1_${recipient}`, recipientId: recipient, senderId: ALICE_UID, senderName: "Alice",
+      senderUsername: "@alice", senderAvatarUrl: "", type: "help_call", message: "URGENT in Booni",
+      targetPostId: null, timestamp: "Just now", timestampMs: Date.now(), isRead: false,
+    });
+  }
+  await assertSucceeds(batch.commit());
+});
+
+test("Chitral Hub: ride listing is managed only by its owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ride = {
+    id: "ride1", kind: "OFFER", fromPlace: "Chitral City", toPlace: "Peshawar", departAt: Date.now() + 86400000,
+    seats: 3, farePerSeat: "Rs 3,500", vehicle: "Van / Hiace", contactPhone: "03000000000", note: "",
+    ownerId: ALICE_UID, ownerName: "Alice", ownerHandle: "@alice", ownerAvatarUrl: "", status: "active", createdAt: Date.now(),
+  };
+  await assertSucceeds(aliceDb.collection("rideOffers").doc("ride1").set(ride));
+  await assertFails(aliceDb.collection("rideOffers").doc("ride2").set({ ...ride, ownerId: BOB_UID }));
+  await assertFails(aliceDb.collection("rideOffers").doc("ride3").set({ ...ride, seats: 0 }));
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("rideOffers").doc("ride1").update({ status: "full" }));
+  await assertSucceeds(aliceDb.collection("rideOffers").doc("ride1").update({ status: "full" }));
+  await assertFails(aliceDb.collection("rideOffers").doc("ride1").update({ status: "sold" }));
+});
+
+test("Chitral Hub: hub profile can only be written by its owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const member = { userId: ALICE_UID, name: "Alice", homeVillage: "Brep", homeArea: "Yarkhoon", livingAway: true, livingIn: "Karachi", alertsForArea: true, updatedAt: Date.now() };
+  await assertSucceeds(aliceDb.collection("hubMembers").doc(ALICE_UID).set(member));
+  await assertFails(aliceDb.collection("hubMembers").doc(BOB_UID).set({ ...member, userId: BOB_UID }));
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertSucceeds(bobDb.collection("hubMembers").where("livingAway", "==", true).get());
+  await assertFails(bobDb.collection("hubMembers").doc(ALICE_UID).update({ homeVillage: "Other" }));
+});
+
+test("Madad blood request: the app's own request shape is accepted for its requester only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const req = {
+    id: "b1", requesterId: ALICE_UID, requesterName: "Alice", patientName: "Patient", bloodGroup: "O+",
+    hospitalName: "DHQ Chitral", city: "Chitral", requiredUnits: 1, urgency: "URGENT", contactPhone: "03000000000",
+    notes: "", status: "active", createdAt: Date.now(), expiresAt: Date.now() + 172800000,
+  };
+  await assertSucceeds(aliceDb.collection("madadBloodRequests").doc("b1").set(req));
+  await assertFails(aliceDb.collection("madadBloodRequests").doc("b2").set({ ...req, requesterId: BOB_UID }));
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("madadBloodRequests").doc("b1").update({ status: "fulfilled" }));
+  await assertSucceeds(aliceDb.collection("madadBloodRequests").doc("b1").update({ status: "fulfilled" }));
+});
+
+test("Voice post with language tag can be created by its author", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("voice_1").set({
+      authorId: ALICE_UID, text: "", type: "VOICE", mediaUrls: ["https://example.com/voice.mp4"],
+      voiceDurationSec: 12, language: "khw", likesCount: 0, likedBy: [], commentsCount: 0,
+      sharesCount: 0, repostsCount: 0, createdAt: "Just now", timestamp: Date.now(),
+    })
+  );
+});

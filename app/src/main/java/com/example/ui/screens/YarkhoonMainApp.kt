@@ -64,6 +64,9 @@ fun YarkhoonMainApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var isRegisterBusinessOpen by remember { mutableStateOf(false) }
+    // Chitral Hub: roads, urgent help, seats, bazaar, Chitralis away, Khowar voices, Lite mode
+    var isChitralHubOpen by remember { mutableStateOf(false) }
+    var chitralHubTab by remember { mutableStateOf<com.example.ui.HubTab?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -116,6 +119,11 @@ fun YarkhoonMainApp(
             onAdminSignIn = { email, pass, rememberMe -> viewModel.signInAsAdmin(email, pass, rememberMe) }
         )
         return
+    }
+
+    // Send posts that were saved while there was no signal, once signed in
+    LaunchedEffect(uiState.isAuthenticated) {
+        if (uiState.isAuthenticated) viewModel.flushOfflineOutbox()
     }
 
     BackHandler(enabled = uiState.isMadadCenterOpen) {
@@ -180,6 +188,21 @@ fun YarkhoonMainApp(
                                 tint = FbBlue
                             )
                         }
+                    }
+
+                    // Chitral Hub (roads & weather, urgent help, seats, bazaar, Chitralis away, Lite mode)
+                    IconButton(
+                        onClick = {
+                            chitralHubTab = null
+                            isChitralHubOpen = true
+                        },
+                        modifier = Modifier.testTag("topbar_chitral_hub_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Terrain,
+                            contentDescription = "Chitral Hub",
+                            tint = FbBlue
+                        )
                     }
 
                     // Yarkhoon Madad Center Action (Community Relief & Mutual Aid)
@@ -690,7 +713,44 @@ fun YarkhoonMainApp(
             initialMediaUri = uiState.createPostInitialMediaUri,
             onPublish = { text, type, mediaUrl, tags ->
                 viewModel.createPost(text, type, mediaUrl, tags)
+            },
+            onPublishExtended = { text, type, mediaUrl, tags, voiceSeconds, language ->
+                viewModel.createPost(text, type, mediaUrl, tags, voiceDurationSec = voiceSeconds, language = language)
             }
+        )
+    }
+
+    // Modal: Chitral Hub
+    if (isChitralHubOpen) {
+        com.example.ui.screens.ChitralHubScreen(
+            currentUser = uiState.currentUser,
+            isAdmin = uiState.isAdmin,
+            initialTab = chitralHubTab,
+            onDismiss = { isChitralHubOpen = false },
+            onOpenBazaar = { category ->
+                isChitralHubOpen = false
+                viewModel.selectTab(MainNavTab.BUSINESS)
+                viewModel.switchHubSection(com.example.data.BusinessHubSection.MARKETPLACE)
+                viewModel.selectMarketplaceCategory(category)
+            },
+            onOpenBloodDonors = {
+                isChitralHubOpen = false
+                viewModel.openMadadCenter(com.example.data.MadadCategory.BLOOD_DONATION)
+            },
+            onMessageUser = { user ->
+                isChitralHubOpen = false
+                viewModel.startConversationWithUser(user)
+                viewModel.openMessages()
+            },
+            onOpenVillageTag = { tag ->
+                isChitralHubOpen = false
+                viewModel.openHashtagDetail(tag)
+            },
+            onRecordVoicePost = {
+                isChitralHubOpen = false
+                viewModel.openCreatePost(initialType = com.example.data.PostType.VOICE)
+            },
+            onSendSavedPosts = { viewModel.flushOfflineOutbox() }
         )
     }
 
@@ -764,6 +824,13 @@ fun YarkhoonMainApp(
                     viewModel.openPostById(notif.targetPostId)
                 } else if (notif.type == "follow" || notif.type == "follow_request" || notif.type == "follow_accepted") {
                     viewModel.openUserProfile(notif.sender)
+                } else if (notif.type == "help_call") {
+                    viewModel.closeNotifications()
+                    chitralHubTab = com.example.ui.HubTab.HELP
+                    isChitralHubOpen = true
+                } else if (notif.type == "blood_request") {
+                    viewModel.closeNotifications()
+                    viewModel.openMadadCenter(com.example.data.MadadCategory.BLOOD_DONATION)
                 }
             },
             onDeleteNotification = { notif ->

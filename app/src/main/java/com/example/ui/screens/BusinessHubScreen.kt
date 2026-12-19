@@ -73,9 +73,14 @@ fun BusinessHubScreen(
         matchesCategory && matchesQuery
     }
 
+    // Bazaar by area: filter listings by the Chitral area in their location
+    var selectedMarketArea by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
     // Filter marketplace items
     val filteredMarketplaceItems = marketplaceItems.filter { item ->
-        val matchesCategory = selectedMarketplaceCategory == MarketplaceCategory.ALL || item.category == selectedMarketplaceCategory
+        val areaKey = selectedMarketArea?.substringBefore("/")?.substringBefore("(")?.replace("City", "")?.trim().orEmpty()
+        val matchesArea = areaKey.isBlank() || item.location.contains(areaKey, ignoreCase = true)
+        val matchesCategory = (selectedMarketplaceCategory == MarketplaceCategory.ALL || item.category == selectedMarketplaceCategory) && matchesArea
         val matchesQuery = marketplaceSearchQuery.isBlank() ||
                 item.title.contains(marketplaceSearchQuery, ignoreCase = true) ||
                 item.description.contains(marketplaceSearchQuery, ignoreCase = true) ||
@@ -375,6 +380,24 @@ fun BusinessHubScreen(
                                 selectedContainerColor = FbBlue,
                                 selectedLabelColor = Color.White
                             )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("marketplace_area_filter"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val areas: List<String?> = listOf<String?>(null) + com.example.data.ChitralAreas.all
+                    items(areas.size) { index ->
+                        val area = areas[index]
+                        FilterChip(
+                            selected = selectedMarketArea == area,
+                            onClick = { selectedMarketArea = area },
+                            label = { Text(area ?: "All areas", style = MaterialTheme.typography.labelSmall) },
+                            shape = RoundedCornerShape(20.dp)
                         )
                     }
                 }

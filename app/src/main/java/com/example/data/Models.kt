@@ -30,7 +30,8 @@ enum class PostType {
     PHOTO,
     REEL,
     VIDEO,
-    BUSINESS_PROMO
+    BUSINESS_PROMO,
+    VOICE
 }
 
 data class User(
@@ -113,7 +114,10 @@ data class Post(
     val promotionEndDate: Long? = null,
     val promotionTargetCategory: String? = null,
     val promotionTargetLocation: String? = null,
-    val impressionsCount: Int = 0
+    val impressionsCount: Int = 0,
+    // Chitral features: voice notes and the language a post is written or spoken in
+    val voiceDurationSec: Int = 0,
+    val language: String? = null // "khw", "ur", "en"
 ) {
     val isCurrentlyFeatured: Boolean
         get() = isCurrentlyFeatured(System.currentTimeMillis())
@@ -232,6 +236,8 @@ enum class MarketplaceCategory(val displayName: String) {
     AGRICULTURE("Agricultural Products"),
     FURNITURE("Furniture"),
     CLOTHING("Clothing"),
+    LIVESTOCK("Livestock & Animals"),
+    LAND("Land & Property"),
     OTHER("Other Products")
 }
 

@@ -243,13 +243,10 @@ class FirestoreMadadRepository(
             val snapshot = q.get().await()
             val list = snapshot.documents.mapNotNull { parseBloodDonor(it) }
 
-            if (list.isEmpty()) {
-                Result.success(getFallbackBloodDonors(bloodGroup, city))
-            } else {
-                Result.success(list.sortedByDescending { it.registeredAt })
-            }
+            // Never show sample donors: in an emergency people would call someone who doesn't exist
+            Result.success(list.sortedByDescending { it.registeredAt })
         } catch (e: Exception) {
-            Result.success(getFallbackBloodDonors(bloodGroup, city))
+            Result.failure(e)
         }
     }
 
@@ -300,13 +297,10 @@ class FirestoreMadadRepository(
                 cityMatches && groupMatches
             }
 
-            if (filtered.isEmpty()) {
-                Result.success(getFallbackBloodRequests(city, bloodGroup))
-            } else {
-                Result.success(filtered.sortedByDescending { it.createdAt })
-            }
+            // Never show sample requests: only real, active requests
+            Result.success(filtered.sortedByDescending { it.createdAt })
         } catch (e: Exception) {
-            Result.success(getFallbackBloodRequests(city, bloodGroup))
+            Result.failure(e)
         }
     }
 

@@ -243,12 +243,97 @@ class YarkhoonViewModel(
     private val _uiState = MutableStateFlow(YarkhoonUiState())
     val uiState: StateFlow<YarkhoonUiState> = _uiState.asStateFlow()
 
+    private val chitralRepository: com.example.data.FirestoreChitralRepository by lazy { com.example.data.FirestoreChitralRepository() }
+    private var isFlushingOutbox = false
+
     init {
         try {
             val context = com.google.firebase.FirebaseApp.getInstance().applicationContext
             AdminSessionManager.initialize(context)
         } catch (_: Exception) {}
         setupAuthStateListener()
+        setupLiteModeAndOutbox()
+    }
+
+    /** Lite mode settings, network watching, and sending posts that were saved while offline. */
+    private fun setupLiteModeAndOutbox() {
+        val context = try {
+            com.google.firebase.FirebaseApp.getInstance().applicationContext
+        } catch (_: Exception) {
+            null
+        } ?: return
+        com.example.data.LiteMode.init(context)
+        com.example.data.NetworkMonitor.start(context)
+        com.example.data.OfflinePostOutbox.load(context)
+        viewModelScope.launch {
+            com.example.data.NetworkMonitor.isOnline.collect { online ->
+                if (online) flushOfflineOutbox()
+            }
+        }
+    }
+
+    /** Sends posts that were saved on the phone while there was no signal. */
+    fun flushOfflineOutbox() {
+        if (isFlushingOutbox) return
+        val uid = authRepository.currentUser?.uid ?: return
+        if (!_uiState.value.isAuthenticated) return
+        val context = try {
+            com.google.firebase.FirebaseApp.getInstance().applicationContext
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val queued = com.example.data.OfflinePostOutbox.load(context)
+        if (queued.isEmpty()) return
+        isFlushingOutbox = true
+        viewModelScope.launch {
+            var sent = 0
+            try {
+                for (item in queued) {
+                    if (!com.example.data.NetworkMonitor.isOnline.value) break
+                    val currentUser = _uiState.value.currentUser
+                    val author = if (currentUser.id == uid) currentUser else currentUser.copy(id = uid)
+                    var mediaUrl: String? = null
+                    if (!item.localMediaPath.isNullOrBlank()) {
+                        val upload = postRepository.uploadPostMedia(
+                            localUriString = android.net.Uri.fromFile(java.io.File(item.localMediaPath)).toString(),
+                            authorId = uid,
+                            postId = item.id,
+                            postType = item.type,
+                            isPrivate = author.isPrivate
+                        )
+                        mediaUrl = upload.getOrNull()
+                        if (mediaUrl.isNullOrBlank()) break // try again when signal is better
+                    }
+                    val post = Post(
+                        id = item.id,
+                        author = author,
+                        type = item.type,
+                        text = item.text.trim(),
+                        mediaUrls = listOfNotNull(mediaUrl),
+                        tags = item.tags,
+                        location = item.location,
+                        createdAt = "Just now",
+                        timestamp = System.currentTimeMillis(),
+                        voiceDurationSec = item.voiceDurationSec,
+                        language = item.language
+                    )
+                    if (postRepository.createPost(post).isSuccess) {
+                        com.example.data.OfflinePostOutbox.remove(context, item.id)
+                        sent++
+                        _uiState.update { state -> state.copy(posts = listOf(post) + state.posts.filterNot { it.id == post.id }) }
+                    } else {
+                        break
+                    }
+                }
+            } finally {
+                isFlushingOutbox = false
+            }
+            if (sent > 0) {
+                _uiState.update {
+                    it.copy(feedbackMessage = if (sent == 1) "Signal is back: your saved post was published." else "Signal is back: $sent saved posts were published.")
+                }
+            }
+        }
     }
 
     private fun setupAuthStateListener() {
@@ -2554,7 +2639,9 @@ class YarkhoonViewModel(
         type: PostType,
         mediaUrl: String?,
         tags: List<String>,
-        location: String? = null
+        location: String? = null,
+        voiceDurationSec: Int = 0,
+        language: String? = null
     ) {
         val currentUid = authRepository.currentUser?.uid
         if (currentUid.isNullOrBlank()) {
@@ -2574,6 +2661,39 @@ class YarkhoonViewModel(
         if (text.isBlank() && mediaUrl.isNullOrBlank()) {
             _uiState.update { it.copy(publishError = "Please write a post or select a photo/video.") }
             return
+        }
+
+        // No signal: keep the post on the phone and send it when signal returns
+        if (!com.example.data.NetworkMonitor.isOnline.value) {
+            val appContext = try {
+                com.google.firebase.FirebaseApp.getInstance().applicationContext
+            } catch (_: Exception) {
+                null
+            }
+            if (appContext != null) {
+                val queued = com.example.data.OfflinePostOutbox.enqueue(
+                    context = appContext,
+                    text = text.trim(),
+                    type = type,
+                    mediaUri = mediaUrl,
+                    tags = tags,
+                    location = location,
+                    voiceDurationSec = voiceDurationSec,
+                    language = language
+                )
+                if (queued.isSuccess) {
+                    _uiState.update {
+                        it.copy(
+                            isCreatePostOpen = false,
+                            publishError = null,
+                            feedbackMessage = "No signal. Your post is saved and will go out by itself when signal returns."
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(publishError = queued.exceptionOrNull()?.message ?: "Could not save your post for later.") }
+                }
+                return
+            }
         }
 
         val currentUser = _uiState.value.currentUser
@@ -2634,7 +2754,9 @@ class YarkhoonViewModel(
                 isSaved = false,
                 comments = emptyList(),
                 createdAt = "Just now",
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                voiceDurationSec = if (type == PostType.VOICE) voiceDurationSec else 0,
+                language = language
             )
 
             val firestoreResult = postRepository.createPost(newPost)
@@ -4944,11 +5066,22 @@ class YarkhoonViewModel(
             val result = madadRepository.createBloodRequest(request)
             _uiState.update { it.copy(isPublishingMadadItem = false) }
             if (result.isSuccess) {
+                // Alert available donors whose blood group can give to this patient, in the same city
+                val alerted = chitralRepository.alertMatchingBloodDonors(
+                    patientGroup = request.bloodGroup,
+                    city = request.city,
+                    hospital = request.hospitalName,
+                    sender = user
+                ).getOrNull() ?: 0
                 _uiState.update { state ->
                     val updated = listOf(request) + state.bloodRequests
                     state.copy(
                         bloodRequests = updated,
-                        feedbackMessage = "Urgent blood request posted to Madad Center network."
+                        feedbackMessage = if (alerted > 0) {
+                            "Urgent blood request posted. $alerted matching donor(s) were alerted."
+                        } else {
+                            "Urgent blood request posted to Madad Center network. No matching donor is registered in ${request.city.ifBlank { "this city" }} yet."
+                        }
                     )
                 }
             } else {

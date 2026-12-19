@@ -707,11 +707,18 @@ service cloud.firestore {
     }
 
     // 4. Urgent Blood Requests
+    // The app writes a flat 'requesterId' and status 'active'. The older nested 'requester.id' /
+    // 'urgent_active' shape is still accepted so earlier documents keep working.
+    function isBloodRequestOwner(data) {
+      return ('requesterId' in data && data.requesterId == request.auth.uid)
+          || ('requester' in data && data.requester is map && 'id' in data.requester && data.requester.id == request.auth.uid);
+    }
     match /madadBloodRequests/{requestId} {
       allow read: if isSignedIn();
-      allow create: if isActiveUser() && request.resource.data.requester.id == request.auth.uid && request.resource.data.status == 'urgent_active';
-      allow update: if (isActiveUser() && resource.data.requester.id == request.auth.uid) || isAdmin();
-      allow delete: if (isActiveUser() && resource.data.requester.id == request.auth.uid) || isAdmin();
+      allow create: if isActiveUser() && isBloodRequestOwner(request.resource.data)
+                    && request.resource.data.status in ['active', 'urgent_active'];
+      allow update: if (isActiveUser() && isBloodRequestOwner(resource.data) && isBloodRequestOwner(request.resource.data)) || isAdmin();
+      allow delete: if (isActiveUser() && isBloodRequestOwner(resource.data)) || isAdmin();
     }
 
     // 5. Community Aid Requests
@@ -733,6 +740,70 @@ service cloud.firestore {
       allow update: if isAdmin();
       allow delete: if isAdmin() || (isActiveUser() && resource.data.userId == request.auth.uid);
     }
+  
+    // ==========================================
+    // Chitral Hub Rules (Firestore only, works on the Spark plan)
+    // ==========================================
+
+    // Road & weather reports: any active member can report; only admins can mark a report official.
+    // Others can only add their own "still true" confirmation (one per person, count +1).
+    match /roadReports/{reportId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+                    && request.resource.data.reporterId == request.auth.uid
+                    && request.resource.data.status in ['OPEN', 'SLOW', 'CLOSED']
+                    && request.resource.data.route is string
+                    && request.resource.data.note is string && request.resource.data.note.size() <= 300
+                    && request.resource.data.confirmCount == 0
+                    && request.resource.data.confirmedBy.size() == 0
+                    && (request.resource.data.isOfficial == false || isModeratorOrAdmin());
+      allow update: if isActiveUser()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmedBy', 'confirmCount'])
+                    && resource.data.reporterId != request.auth.uid
+                    && !(request.auth.uid in resource.data.confirmedBy)
+                    && request.resource.data.confirmedBy.toSet().difference(resource.data.confirmedBy.toSet()) == [request.auth.uid].toSet()
+                    && request.resource.data.confirmedBy.size() == resource.data.confirmedBy.size() + 1
+                    && request.resource.data.confirmCount == resource.data.confirmCount + 1;
+      allow delete: if (isActiveUser() && resource.data.reporterId == request.auth.uid) || isModeratorOrAdmin();
+    }
+
+    // Urgent help calls: the requester can mark them solved; moderators can remove abuse.
+    match /helpCalls/{callId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+                    && request.resource.data.requesterId == request.auth.uid
+                    && request.resource.data.status == 'active'
+                    && request.resource.data.details is string && request.resource.data.details.size() <= 500
+                    && request.resource.data.notifiedCount is int && request.resource.data.notifiedCount <= 100;
+      allow update: if (isActiveUser() && resource.data.requesterId == request.auth.uid
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                        && request.resource.data.status == 'resolved')
+                    || isModeratorOrAdmin();
+      allow delete: if (isActiveUser() && resource.data.requesterId == request.auth.uid) || isModeratorOrAdmin();
+    }
+
+    // Jeep / van seats: the owner manages their own listing.
+    match /rideOffers/{rideId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+                    && request.resource.data.ownerId == request.auth.uid
+                    && request.resource.data.status == 'active'
+                    && request.resource.data.kind in ['OFFER', 'REQUEST']
+                    && request.resource.data.seats is int && request.resource.data.seats >= 1 && request.resource.data.seats <= 30;
+      allow update: if (isActiveUser() && resource.data.ownerId == request.auth.uid
+                        && request.resource.data.ownerId == resource.data.ownerId
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+                        && request.resource.data.status in ['active', 'full', 'cancelled'])
+                    || isModeratorOrAdmin();
+      allow delete: if (isActiveUser() && resource.data.ownerId == request.auth.uid) || isModeratorOrAdmin();
+    }
+
+    // Chitral Hub profile (home village and area, living away, alert setting): one per member, own only.
+    match /hubMembers/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isActiveUser() && request.auth.uid == userId
+                            && request.resource.data.userId == request.auth.uid;
+      allow delete: if (isSignedIn() && request.auth.uid == userId) || isModeratorOrAdmin();
+    }
   }
 }
-

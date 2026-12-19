@@ -186,13 +186,14 @@ class FirestorePostRepository(
         }
 
         var tempFileToDelete: File? = null
+        var compressedFileToDelete: File? = null
         return try {
             val resolvedUriToUpload: String
             if (uri.scheme == "content") {
                 if (context == null) {
                     return Result.failure(IllegalStateException("Application context is required to resolve content:// URI."))
                 }
-                val ext = if (postType == PostType.VIDEO || postType == PostType.REEL) "mp4" else "jpg"
+                val ext = if (postType == PostType.VIDEO || postType == PostType.REEL || postType == PostType.VOICE) "mp4" else "jpg"
                 val resolveResult = resolveContentUriToTempFile(
                     context = context,
                     uri = uri,
@@ -208,9 +209,26 @@ class FirestorePostRepository(
                 resolvedUriToUpload = localUriString
             }
 
+            // Lite mode: shrink photos and convert videos to 480p before upload, to save data
+            var uploadUri = resolvedUriToUpload
+            if (LiteMode.isEnabled && context != null && postType != PostType.VOICE) {
+                val localFile = Uri.parse(resolvedUriToUpload).path?.let { File(it) }
+                if (localFile != null && localFile.exists()) {
+                    val compressed = if (postType == PostType.VIDEO || postType == PostType.REEL) {
+                        MediaCompressor.compressPhoto(context, localFile) ?: MediaCompressor.compressVideo(context, localFile)
+                    } else {
+                        MediaCompressor.compressPhoto(context, localFile)
+                    }
+                    if (compressed != null) {
+                        compressedFileToDelete = compressed
+                        uploadUri = Uri.fromFile(compressed).toString()
+                    }
+                }
+            }
+
             val mediaScope = if (isPrivate) "protected" else "public"
             val extension = when {
-                postType == PostType.VIDEO || postType == PostType.REEL -> "mp4"
+                postType == PostType.VIDEO || postType == PostType.REEL || postType == PostType.VOICE -> "mp4"
                 localUriString.endsWith(".png", ignoreCase = true) -> "png"
                 localUriString.endsWith(".webp", ignoreCase = true) -> "webp"
                 else -> "jpg"
@@ -218,17 +236,19 @@ class FirestorePostRepository(
             val fileName = when (postType) {
                 PostType.VIDEO -> "video_${System.currentTimeMillis()}.$extension"
                 PostType.REEL -> "reel_${System.currentTimeMillis()}.$extension"
+                PostType.VOICE -> "voice_${System.currentTimeMillis()}.$extension"
                 else -> "photo_${System.currentTimeMillis()}.$extension"
             }
             val storagePath = "users/$authorId/$mediaScope/posts/$postId/$fileName"
 
             storageRepository.uploadMedia(
-                uriString = resolvedUriToUpload,
+                uriString = uploadUri,
                 destinationPath = storagePath,
                 isProtected = isPrivate,
                 onProgress = onProgress
             )
         } finally {
+            compressedFileToDelete?.let { file -> runCatching { if (file.exists()) file.delete() } }
             tempFileToDelete?.let { file ->
                 try {
                     if (file.exists()) file.delete()
@@ -552,7 +572,9 @@ class FirestorePostRepository(
             promotionEndDate = (data["promotionEndDate"] as? Number)?.toLong() ?: 0L,
             promotionTargetCategory = (data["promotionTargetCategory"] as? String).orEmpty(),
             promotionTargetLocation = (data["promotionTargetLocation"] as? String).orEmpty(),
-            impressionsCount = (data["impressionsCount"] as? Number)?.toInt() ?: 0
+            impressionsCount = (data["impressionsCount"] as? Number)?.toInt() ?: 0,
+            voiceDurationSec = (data["voiceDurationSec"] as? Number)?.toInt() ?: 0,
+            language = data["language"] as? String
         )
     }
 
@@ -594,6 +616,12 @@ class FirestorePostRepository(
                 "createdAt" to post.createdAt,
                 "timestamp" to post.timestamp
             )
+            if (post.type == PostType.VOICE) {
+                data["voiceDurationSec"] = post.voiceDurationSec
+            }
+            if (!post.language.isNullOrBlank()) {
+                data["language"] = post.language
+            }
 
             docRef.set(data).await()
 

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -444,15 +445,36 @@ fun PostCard(
                 }
             }
 
+            // Language tag (Khowar, Urdu, English)
+            com.example.data.PostLanguage.fromCode(post.language)?.let { lang ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = FbBlue.copy(alpha = 0.10f)
+                ) {
+                    Text(
+                        text = lang.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FbBlue,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
             // Media Container
             if (post.mediaUrls.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 val firstMedia = post.mediaUrls.first()
                 val isVideo = post.type == PostType.VIDEO || post.type == PostType.REEL ||
                     firstMedia.endsWith(".mp4", ignoreCase = true) || firstMedia.contains("video", ignoreCase = true)
+                val liteMode by com.example.data.LiteMode.enabled.collectAsState()
 
-                if (isVideo) {
+                if (post.type == PostType.VOICE) {
+                    VoiceNotePlayer(audioUrl = firstMedia, durationSec = post.voiceDurationSec)
+                } else if (isVideo) {
                     VideoMediaCard(mediaUrl = firstMedia)
+                } else if (liteMode) {
+                    LiteModeImage(url = firstMedia, postId = post.id)
                 } else {
                     AsyncImage(
                         model = firstMedia,
@@ -677,6 +699,42 @@ fun PostCard(
 }
 
 @OptIn(UnstableApi::class)
+/** Lite mode: the photo downloads only after a tap, to save data on weak signal. */
+@Composable
+private fun LiteModeImage(url: String, postId: String) {
+    var load by androidx.compose.runtime.remember(url) { androidx.compose.runtime.mutableStateOf(false) }
+    if (load) {
+        AsyncImage(
+            model = url,
+            contentDescription = "Post media",
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .clickable { load = true }
+                .testTag("lite_image_placeholder_$postId")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "📷 Photo · tap to load (Lite mode)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun VideoMediaCard(mediaUrl: String) {
     val context = LocalContext.current

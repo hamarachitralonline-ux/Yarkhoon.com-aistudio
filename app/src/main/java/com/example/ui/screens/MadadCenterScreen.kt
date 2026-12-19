@@ -813,6 +813,15 @@ private fun BloodDonationSection(
     onMarkFulfilled: (String) -> Unit
 ) {
     val bloodGroups = listOf("All Groups", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
+    // Find donors and requests by village or area (matches the donor's city and area, or the hospital)
+    var villageQuery by remember { mutableStateOf("") }
+    val q = villageQuery.trim()
+    val visibleDonors = if (q.isBlank()) donors else donors.filter {
+        it.area.contains(q, ignoreCase = true) || it.city.contains(q, ignoreCase = true)
+    }
+    val visibleRequests = if (q.isBlank()) requests else requests.filter {
+        it.city.contains(q, ignoreCase = true) || it.hospitalName.contains(q, ignoreCase = true) || it.notes.contains(q, ignoreCase = true)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(
@@ -823,13 +832,13 @@ private fun BloodDonationSection(
             Tab(
                 selected = bloodTab == 0,
                 onClick = { onBloodTabChange(0) },
-                text = { Text("Urgent Requests (${requests.size})", fontWeight = FontWeight.SemiBold) },
+                text = { Text("Urgent Requests (${visibleRequests.size})", fontWeight = FontWeight.SemiBold) },
                 modifier = Modifier.testTag("blood_tab_requests")
             )
             Tab(
                 selected = bloodTab == 1,
                 onClick = { onBloodTabChange(1) },
-                text = { Text("Available Donors (${donors.size})", fontWeight = FontWeight.SemiBold) },
+                text = { Text("Available Donors (${visibleDonors.size})", fontWeight = FontWeight.SemiBold) },
                 modifier = Modifier.testTag("blood_tab_donors")
             )
         }
@@ -859,6 +868,17 @@ private fun BloodDonationSection(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = villageQuery,
+                    onValueChange = { villageQuery = it.take(40) },
+                    placeholder = { Text("Village or area, e.g. Booni", style = MaterialTheme.typography.labelMedium) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blood_village_filter")
+                )
             }
         }
 
@@ -895,7 +915,7 @@ private fun BloodDonationSection(
         }
 
         if (bloodTab == 0) {
-            if (requests.isEmpty()) {
+            if (visibleRequests.isEmpty()) {
                 EmptyStateCard(
                     message = "No active blood requests found for this filter.",
                     actionText = "Post an Urgent Request",
@@ -907,7 +927,7 @@ private fun BloodDonationSection(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(requests, key = { it.id }) { req ->
+                    items(visibleRequests, key = { it.id }) { req ->
                         BloodRequestCard(
                             request = req,
                             isAuthor = req.requesterId == currentUserId,
@@ -921,9 +941,9 @@ private fun BloodDonationSection(
                 }
             }
         } else {
-            if (donors.isEmpty()) {
+            if (visibleDonors.isEmpty()) {
                 EmptyStateCard(
-                    message = "No registered donors found for this blood group.",
+                    message = "No registered donors found for this blood group and place yet.",
                     actionText = "Become a Life Saver",
                     onAction = onOpenRegisterDonor
                 )
@@ -933,7 +953,7 @@ private fun BloodDonationSection(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(donors, key = { it.id }) { donor ->
+                    items(visibleDonors, key = { it.id }) { donor ->
                         BloodDonorCard(
                             donor = donor,
                             isSelf = donor.userId == currentUserId,
